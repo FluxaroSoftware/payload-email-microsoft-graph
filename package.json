@@ -1,6 +1,6 @@
 {
   "name": "payload-email-microsoft-graph",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Payload email adapter that sends mail through the Microsoft Graph sendMail API",
   "keywords": [
     "payload",

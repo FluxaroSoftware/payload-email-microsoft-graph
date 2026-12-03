@@ -16,3 +16,7 @@ A public, MIT-licensed npm package: a Payload email adapter that sends through t
 - No runtime dependencies; `payload` is a peer dependency covering Payload 3 and the Payload 4 beta. Anything exported from `src/index.ts` is a semver promise.
 - Checks: `npm run typecheck`, `npm test`, `npm run build`. CI runs them on Payload 3.0.0, the newest Payload 3 and the Payload 4 beta.
 - `main` is PR-only; the ruleset requires the `checks` job.
+
+## Releasing
+
+Bump `version` in `package.json` (and the lockfile) in a PR. After it merges, publish a GitHub release with the tag `v<version>` on `main`; `release.yml` then publishes to npm through trusted publishing, with no token in the repository. A version with a pre-release part, such as `0.2.0-beta.1`, goes out under the npm tag `next`.
