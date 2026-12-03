@@ -19,4 +19,8 @@ A public, MIT-licensed npm package: a Payload email adapter that sends through t
 
 ## Releasing
 
-Bump `version` in `package.json` (and the lockfile) in a PR. After it merges, publish a GitHub release with the tag `v<version>` on `main`; `release.yml` then publishes to npm through trusted publishing, with no token in the repository. A version with a pre-release part, such as `0.2.0-beta.1`, goes out under the npm tag `next`.
+Versions and release notes come from the commit messages, so PR titles and commits follow conventional commits: `fix:` makes a patch, `feat:` a minor version, and while the version is below 1.0 a breaking change (`feat!:`) makes a minor version too. Never bump `version` by hand.
+
+On every push to `main`, [release-please](https://github.com/googleapis/release-please) in `release.yml` keeps one release PR open with the next version and its `CHANGELOG.md` entry. Merging that PR tags `v<version>`, creates the GitHub release and publishes to npm in the same run, through trusted publishing (npm trusts `release.yml`; there is no npm token). A `Release-As: 0.2.0-beta.1` footer in a commit forces a version; one with a pre-release part goes out under the npm tag `next`.
+
+`release.yml` needs the organisation secret `RELEASE_TOKEN`, whose fine-grained token must include this repository with contents and pull requests write: a release PR opened with `GITHUB_TOKEN` starts no CI, so the required `checks` would never report. Config: `release-please-config.json` and `.release-please-manifest.json`.
