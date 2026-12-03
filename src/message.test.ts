@@ -139,4 +139,55 @@ test("an attachment without a filename, or as a stream or a URL, is refused", as
     ),
     /local file/,
   );
+  await assert.rejects(
+    graphMessageOf(
+      { to: "a@example.com", text: "Hi", attachments: [{ filename: "a.txt", path: "data:text/plain;base64,SGVsbG8=" }] },
+      defaults,
+    ),
+    /local file/,
+  );
+});
+
+test("string content is decoded with its encoding, and wrapped base64 is cleaned up", async () => {
+  const message = await graphMessageOf(
+    {
+      to: "a@example.com",
+      text: "Hi",
+      attachments: [
+        { filename: "a.bin", content: "0102ff", encoding: "hex" },
+        { filename: "b.txt", content: "SGVs\nbG8=", encoding: "base64" },
+      ],
+    },
+    defaults,
+  );
+  assert.deepEqual(
+    message.attachments.map((attachment) => attachment.contentBytes),
+    ["AQL/", "SGVsbG8="],
+  );
+});
+
+test("an attachment with an unknown encoding is refused, not sent garbled", async () => {
+  await assert.rejects(
+    graphMessageOf(
+      { to: "a@example.com", text: "Hi", attachments: [{ filename: "a.txt", content: "x", encoding: "quoted-printable" }] },
+      defaults,
+    ),
+    /encoding/,
+  );
+});
+
+test("a semicolon separates addresses too", () => {
+  assert.deepEqual(addressesOf("a@example.com; b@example.com"), [{ address: "a@example.com" }, { address: "b@example.com" }]);
+});
+
+test("the body is the first non-empty one, HTML before text, as a string or a Buffer", async () => {
+  assert.deepEqual((await graphMessageOf({ to: "a@example.com", html: "", text: "Text" }, defaults)).body, {
+    contentType: "Text",
+    content: "Text",
+  });
+  assert.deepEqual((await graphMessageOf({ to: "a@example.com", html: Buffer.from("<p>Hi</p>") }, defaults)).body, {
+    contentType: "HTML",
+    content: "<p>Hi</p>",
+  });
+  await assert.rejects(graphMessageOf({ to: "a@example.com", html: "", text: "" }, defaults), /no HTML or text body/);
 });

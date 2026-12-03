@@ -69,14 +69,16 @@ import { microsoftGraphAdapter } from 'payload-email-microsoft-graph'
 
 export default buildConfig({
   email: microsoftGraphAdapter({
-    tenantId: process.env.MS_TENANT_ID,
-    clientId: process.env.MS_CLIENT_ID,
-    clientSecret: process.env.MS_CLIENT_SECRET,
+    tenantId: process.env.MS_TENANT_ID || '',
+    clientId: process.env.MS_CLIENT_ID || '',
+    clientSecret: process.env.MS_CLIENT_SECRET || '',
     defaultFromAddress: 'noreply@example.com',
     defaultFromName: 'Example',
   }),
 })
 ```
+
+A missing credential does not stop Payload from starting, so a build without the secrets still works; each message then fails with an error that names what is missing.
 
 ## Options
 
@@ -92,13 +94,14 @@ export default buildConfig({
 
 ## How a message is sent
 
-- **Sender.** A message goes out from the mailbox in its `from` address, or from `defaultFromAddress` when it has none. The app must be allowed to send as that mailbox; if it is not, Microsoft refuses the message and the adapter throws its error. Recipients see the display name of that mailbox in Exchange, not the name in `from` or `defaultFromName`: in our tests Exchange replaced the name the adapter sent ([The name recipients see](#the-name-recipients-see)).
-- **Recipients.** `to`, `cc`, `bcc` and `replyTo` take what Nodemailer takes: an address, `Name <address>`, a comma-separated list of those, an `{ name, address }` object, or an array of any of these.
-- **Body.** The HTML body is sent when there is one, otherwise the text body. A message with neither is refused.
-- **Attachments.** An attachment needs a `filename` and either `content` (a string or a Buffer; a string with `encoding: 'base64'` is taken as already encoded) or a `path` to a local file. An attachment with a `cid` is sent inline, for use in the HTML as `<img src="cid:...">`. Any other kind of attachment, such as a stream or a URL, is refused.
+- **Sender.** The `from` address picks the mailbox a message goes out from; without one, it is `defaultFromAddress`. The app must be allowed to send as that mailbox; if it is not, Microsoft refuses the message. Anyone who can set `from`, such as an editor filling in a form's sender, picks the mailbox, so keep the app's scope to the mailboxes it should use ([Set up Microsoft 365](#set-up-microsoft-365)). Recipients see the display name of that mailbox in Exchange, not the name in `from` or `defaultFromName`: in our tests Exchange replaced the name the adapter sent ([The name recipients see](#the-name-recipients-see)).
+- **Recipients.** `to`, `cc`, `bcc` and `replyTo` take an address, `Name <address>` or `"Name" <address>`, a list of those separated by commas or semicolons, an `{ name, address }` object, or an array of any of these. Nodemailer's rarer forms, such as address groups, comments and escaped quotes inside a name, are not supported.
+- **Body.** The first non-empty body is sent, HTML before text, each as a string or a Buffer. A message with neither is refused.
+- **Attachments.** An attachment needs a `filename` and either `content` or a `path` to a local file. `content` is a Buffer or a string; a string is decoded with its `encoding` (any encoding Node knows, such as `base64` or `hex`; UTF-8 when there is none), and an unknown encoding is refused. An attachment with a `cid` is sent inline, for use in the HTML as `<img src="cid:...">`. Streams, URLs and `data:` URIs are refused. The adapter reads any `path` the Node process can read, so never pass a path that a visitor or editor can choose.
 - **Other Nodemailer options** (headers, priority, calendar events and the like) are not sent.
-- **Failures.** A request that Microsoft answers with 429 or 503 is tried again after the wait its `Retry-After` header asks for, or after one second when there is none, up to three attempts in all. A request that times out is not tried again, because the message may already have been sent. Every other failure throws a Payload `APIError` with Microsoft's status and message.
-- **Access token.** The token is fetched once and reused until shortly before it expires.
+- **Failures.** A request that Microsoft answers with 429 or 503 is tried again after the wait its `Retry-After` header asks for, or after one second when there is none, up to three attempts in all. A wait longer than `timeoutMs` is not waited for: the message fails at once, so it never holds the request that sends it for long. A request that times out is not tried again, because the message may already have been sent.
+- **Errors.** A refusal from Microsoft, a failed token request or a missing credential throws a Payload `APIError` with status 500. Its message holds Microsoft's status and answer, which Payload logs but does not send to the client: they name the app, the tenant and the mailbox. A timeout throws Node's `TimeoutError` and a network failure Node's `TypeError`. A message Payload cannot send (no recipient, no body, a bad attachment) throws an `APIError` with status 400.
+- **Access token.** The token is fetched once, shared by messages sent at the same time, and reused until shortly before it expires. After a 401 the next message fetches a new one, so a rotated secret takes effect without a restart.
 
 ## Limits
 

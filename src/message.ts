@@ -12,8 +12,11 @@ import type { GraphAddress, GraphAttachment, GraphMessage } from "./graph-client
 /** `"Name" <address>` or `Name <address>`, the way Nodemailer writes a named address. */
 const NAMED_ADDRESS = /^\s*(?:"([^"]*)"|([^<]*?))\s*<([^<>]+)>\s*$/;
 
-/** A comma that is not inside a quoted name. */
-const LIST_SEPARATOR = /,(?=(?:[^"]*"[^"]*")*[^"]*$)/;
+/** A comma or semicolon that is not inside a quoted name. */
+const LIST_SEPARATOR = /[,;](?=(?:[^"]*"[^"]*")*[^"]*$)/;
+
+/** A URL scheme such as `https:` or `data:`; two letters at least, so a Windows drive letter is a local path. */
+const URL_SCHEME = /^[a-z][a-z\d+.-]+:/i;
 
 function entry(address: string, name: string | undefined): GraphAddress[] {
   const bare = address.trim();
@@ -54,11 +57,15 @@ async function contentBytesOf(attachment: object, filename: string): Promise<str
   if (content !== undefined) {
     if (Buffer.isBuffer(content)) return content.toString("base64");
     if (typeof content === "string") {
-      return field(attachment, "encoding") === "base64" ? content : Buffer.from(content).toString("base64");
+      const encoding = field(attachment, "encoding") ?? "utf8";
+      if (typeof encoding !== "string" || !Buffer.isEncoding(encoding)) {
+        throw new APIError(`Attachment "${filename}" has an encoding Node cannot decode`, 400);
+      }
+      return Buffer.from(content, encoding).toString("base64");
     }
     throw new APIError(`Attachment "${filename}" must have content as a string or a Buffer`, 400);
   }
-  if (typeof path === "string" && !/^[a-z][a-z\d+.-]+:\/\//i.test(path)) {
+  if (typeof path === "string" && !URL_SCHEME.test(path)) {
     return (await readFile(path)).toString("base64");
   }
   throw new APIError(`Attachment "${filename}" must have content or the path of a local file`, 400);
@@ -93,17 +100,23 @@ function senderOf(value: unknown, defaults: MessageDefaults): GraphAddress {
   return from ?? { address: defaults.defaultFromAddress, name: defaults.defaultFromName };
 }
 
+/** A body given as a string or a Buffer; anything else counts as no body. */
+function bodyText(value: unknown): string {
+  if (typeof value === "string") return value;
+  return Buffer.isBuffer(value) ? value.toString("utf8") : "";
+}
+
 /** One of Payload's messages as Microsoft Graph sends it. */
 export async function graphMessageOf(message: SendEmailOptions, defaults: MessageDefaults): Promise<GraphMessage> {
   const to = addressesOf(message["to"]);
   if (to.length === 0) throw new APIError("The email has no recipient", 400);
 
-  const html: unknown = message["html"];
-  const text: unknown = message["text"];
+  const html = bodyText(message["html"]);
+  const text = bodyText(message["text"]);
   const body =
-    typeof html === "string"
+    html !== ""
       ? ({ contentType: "HTML", content: html } as const)
-      : typeof text === "string"
+      : text !== ""
         ? ({ contentType: "Text", content: text } as const)
         : null;
   if (body === null) throw new APIError("The email has no HTML or text body", 400);

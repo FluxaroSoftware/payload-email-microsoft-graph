@@ -14,13 +14,20 @@ const options = {
 type Reply = { status: number; retryAfter?: string } | "timeout";
 
 /** Answers token requests itself and each sendMail with the next reply, the last one repeating. */
-function mockGraph(t: import("node:test").TestContext, replies: Reply[] = [{ status: 202 }], expiresIn = 3599) {
+function mockGraph(
+  t: import("node:test").TestContext,
+  replies: Reply[] = [{ status: 202 }],
+  expiresIn = 3599,
+  tokenStatus = 200,
+) {
   const sends: { url: string; body: any }[] = [];
   const tokens: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("https://login.microsoftonline.com/")) {
       tokens.push(url);
+      if (tokenStatus !== 200) return new Response("AADSTS7000215: Invalid client secret", { status: tokenStatus });
+      await Promise.resolve();
       return Response.json({ access_token: `token-${tokens.length}`, expires_in: expiresIn });
     }
     sends.push({ url, body: JSON.parse(String(init?.body)) });
@@ -137,13 +144,81 @@ test("a timeout is not tried again, because the message may have gone", async (t
   assert.equal(sends.length, 1);
 });
 
-test("a refusal from Microsoft throws with its status and message", async (t) => {
+/** Payload shows an APIError's message to the client unless its status is 500. */
+function isPrivateError(pattern: RegExp) {
+  return (error: Error & { status?: number }) => {
+    assert.match(error.message, pattern);
+    assert.equal(error.status, 500);
+    return true;
+  };
+}
+
+test("a refusal from Microsoft throws a 500 that keeps Microsoft's status and message out of the response", async (t) => {
   mockGraph(t, [{ status: 403 }]);
   const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
 
-  await assert.rejects(adapter.sendEmail({ to: "editor@example.com", text: "Hi" }), (error: Error & { status?: number }) => {
-    assert.match(error.message, /status 403: refused/);
-    assert.equal(error.status, 403);
-    return true;
-  });
+  await assert.rejects(
+    adapter.sendEmail({ to: "editor@example.com", text: "Hi" }),
+    isPrivateError(/status 403: refused/),
+  );
+});
+
+test("a failed token request throws a 500 with Microsoft's answer", async (t) => {
+  const { sends } = mockGraph(t, [{ status: 202 }], 3599, 401);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }), isPrivateError(/status 401: AADSTS7000215/));
+  assert.equal(sends.length, 0);
+});
+
+test("a missing credential is named before anything is sent", async (t) => {
+  const { sends, tokens } = mockGraph(t);
+  const adapter = microsoftGraphAdapter({ ...options, clientSecret: "" })({ payload: {} as never });
+
+  await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }), isPrivateError(/clientSecret/));
+  assert.equal(tokens.length + sends.length, 0);
+});
+
+test("a wait longer than the timeout is not waited for", async (t) => {
+  const { sends } = mockGraph(t, [{ status: 429, retryAfter: "600" }]);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }), /status 429/);
+  assert.equal(sends.length, 1);
+});
+
+test("Retry-After as an HTTP date in the past is tried again at once", async (t) => {
+  const { sends } = mockGraph(t, [{ status: 503, retryAfter: "Wed, 21 Oct 2015 07:28:00 GMT" }, { status: 202 }]);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+  assert.equal(sends.length, 2);
+});
+
+test("a 503 without Retry-After is tried again after the default wait", async (t) => {
+  const { sends } = mockGraph(t, [{ status: 503 }, { status: 202 }]);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+  assert.equal(sends.length, 2);
+});
+
+test("a 401 drops the token, so the next message fetches a new one", async (t) => {
+  const { tokens } = mockGraph(t, [{ status: 401 }, { status: 202 }]);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }), /status 401/);
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+  assert.equal(tokens.length, 2);
+});
+
+test("messages sent at the same time share one token request", async (t) => {
+  const { tokens } = mockGraph(t);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await Promise.all([
+    adapter.sendEmail({ to: "a@example.com", text: "Hi" }),
+    adapter.sendEmail({ to: "b@example.com", text: "Hi" }),
+  ]);
+  assert.equal(tokens.length, 1);
 });
