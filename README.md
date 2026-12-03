@@ -14,6 +14,45 @@ npm install payload-email-microsoft-graph
 
 Requires Node 22 or later.
 
+## Set up Microsoft 365
+
+The app gets no permission in Microsoft Entra. Exchange Online grants it the right to send as one mailbox only, with [RBAC for Applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac). A `Mail.Send` permission granted in Entra would let the app send as every mailbox in the tenant, and the Exchange scope cannot narrow it: the two grants add up.
+
+1. **A mailbox to send from.** A shared mailbox works and needs no licence: Exchange admin center → **Recipients** → **Mailboxes** → **Add a shared mailbox**, for example `noreply@example.com`.
+2. **An app registration.** Microsoft Entra admin center → **App registrations** → **New registration**, accounts in this directory only, no redirect URI.
+   - From **Overview**, note the *Application (client) ID* and the *Directory (tenant) ID*.
+   - Under **Certificates & secrets**, add a client secret and copy its **Value**; it is shown once.
+   - Under **API permissions**, add nothing.
+3. **Let the app send as that mailbox only**, in PowerShell with the [ExchangeOnlineManagement](https://www.powershellgallery.com/packages/ExchangeOnlineManagement) module, signed in as a direct member of the *Organization Management* role group. In a tenant that has never customised its roles, run `Enable-OrganizationCustomization` once first.
+
+   ```powershell
+   Connect-ExchangeOnline
+   ```
+
+   Take both IDs from Entra → **Enterprise applications** → your app → **Overview**; the Object ID under App registrations is a different one:
+
+   ```powershell
+   New-ServicePrincipal -AppId <client-id> -ObjectId <enterprise-application-object-id> -DisplayName "Payload mail"
+   ```
+
+   ```powershell
+   New-ManagementScope -Name "payload-mail" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'noreply@example.com'"
+   ```
+
+   ```powershell
+   New-ManagementRoleAssignment -App <client-id> -Role "Application Mail.Send" -CustomResourceScope "payload-mail"
+   ```
+
+4. **Check it.** `InScope` must be `True` for the sending mailbox and `False` for any other:
+
+   ```powershell
+   Test-ServicePrincipalAuthorization -Identity <client-id> -Resource noreply@example.com
+   ```
+
+   This test skips Exchange's cache; sending itself works 30 minutes to 2 hours after the assignment.
+
+To let the app send from more than one mailbox, widen the scope's filter.
+
 ## Usage
 
 ```ts
@@ -50,12 +89,12 @@ export default buildConfig({
 - **Body.** The HTML body is sent when there is one, otherwise the text body. A message with neither is refused.
 - **Attachments.** An attachment needs a `filename` and either `content` (a string or a Buffer; a string with `encoding: 'base64'` is taken as already encoded) or a `path` to a local file. An attachment with a `cid` is sent inline, for use in the HTML as `<img src="cid:...">`. Any other kind of attachment, such as a stream or a URL, is refused.
 - **Other Nodemailer options** (headers, priority, calendar events and the like) are not sent.
-- **Failures.** A request that Microsoft answers with 429 or 503 is tried again after the wait Microsoft asks for, up to three attempts in all. A request that times out is not tried again, because the message may already have been sent. Every other failure throws a Payload `APIError` with Microsoft's status and message.
+- **Failures.** A request that Microsoft answers with 429 or 503 is tried again after the wait its `Retry-After` header asks for, or after one second when there is none, up to three attempts in all. A request that times out is not tried again, because the message may already have been sent. Every other failure throws a Payload `APIError` with Microsoft's status and message.
 - **Access token.** The token is fetched once and reused until shortly before it expires.
 
 ## Limits
 
-- The whole request, attachments included, must stay under Microsoft Graph's size limit for `sendMail`, about 4 MB. Larger attachments need an upload session, which this adapter does not do.
+- Attachments travel inside the `sendMail` request. Microsoft [sends files of 3 MB and more through an upload session](https://learn.microsoft.com/graph/outlook-large-attachments), which this adapter does not do, so keep each attachment under 3 MB.
 - Only client-secret authentication is supported.
 
 ## License

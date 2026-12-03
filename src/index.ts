@@ -1,6 +1,6 @@
 import type { PayloadEmailAdapter } from "payload";
 
-import { sendGraphMail } from "./graph-client.ts";
+import { createGraphClient } from "./graph-client.ts";
 import { graphMessageOf } from "./message.ts";
 
 export type MicrosoftGraphAdapterOptions = {
@@ -29,17 +29,15 @@ export type MicrosoftGraphAdapterOptions = {
 /** Email adapter that sends Payload's mail through the Microsoft Graph `sendMail` API. */
 export function microsoftGraphAdapter(options: MicrosoftGraphAdapterOptions): PayloadEmailAdapter<void> {
   const { tenantId, clientId, clientSecret, defaultFromAddress, defaultFromName } = options;
-  const sendOptions = { saveToSentItems: options.saveToSentItems ?? true, timeoutMs: options.timeoutMs ?? 10_000 };
+  const client = createGraphClient(
+    { tenantId, clientId, clientSecret },
+    { saveToSentItems: options.saveToSentItems ?? true, timeoutMs: options.timeoutMs ?? 10_000 },
+  );
 
   return () => ({
     name: "microsoft-graph",
     defaultFromAddress,
     defaultFromName,
-    sendEmail: (message) =>
-      sendGraphMail(
-        { tenantId, clientId, clientSecret },
-        graphMessageOf(message, { defaultFromAddress, defaultFromName }),
-        sendOptions,
-      ),
+    sendEmail: async (message) => client.send(await graphMessageOf(message, { defaultFromAddress, defaultFromName })),
   });
 }

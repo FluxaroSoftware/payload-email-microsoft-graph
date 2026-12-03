@@ -7,7 +7,7 @@ A public, MIT-licensed npm package: a Payload email adapter that sends through t
 | Path | What it is |
 |---|---|
 | `src/index.ts` | The only public export, `microsoftGraphAdapter`, and its options type |
-| `src/message.ts` | Turns Payload's Nodemailer-shaped message into a Graph message; pure, no network |
+| `src/message.ts` | Turns Payload's Nodemailer-shaped message into a Graph message; reads local attachment files, no network |
 | `src/graph-client.ts` | Token and `sendMail` requests to Microsoft |
 
 ## Conventions

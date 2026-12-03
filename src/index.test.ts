@@ -11,21 +11,31 @@ const options = {
   defaultFromName: "Example",
 };
 
-function mockGraph(t: import("node:test").TestContext, sendStatus = 202) {
+type Reply = { status: number; retryAfter?: string } | "timeout";
+
+/** Answers token requests itself and each sendMail with the next reply, the last one repeating. */
+function mockGraph(t: import("node:test").TestContext, replies: Reply[] = [{ status: 202 }], expiresIn = 3599) {
   const sends: { url: string; body: any }[] = [];
+  const tokens: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("https://login.microsoftonline.com/")) {
-      return Response.json({ access_token: "token", expires_in: 3599 });
+      tokens.push(url);
+      return Response.json({ access_token: `token-${tokens.length}`, expires_in: expiresIn });
     }
     sends.push({ url, body: JSON.parse(String(init?.body)) });
-    return new Response(sendStatus === 202 ? null : "refused", { status: sendStatus });
+    const reply = replies[Math.min(sends.length, replies.length) - 1] ?? { status: 202 };
+    if (reply === "timeout") throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    return new Response(reply.status === 202 ? null : "refused", {
+      status: reply.status,
+      headers: reply.retryAfter === undefined ? {} : { "Retry-After": reply.retryAfter },
+    });
   });
-  return sends;
+  return { sends, tokens };
 }
 
 test("the adapter sends from the sender's own mailbox and keeps a copy by default", async (t) => {
-  const sends = mockGraph(t);
+  const { sends } = mockGraph(t);
   const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
   assert.equal(adapter.defaultFromAddress, "noreply@example.com");
   assert.equal(adapter.defaultFromName, "Example");
@@ -47,7 +57,7 @@ test("the adapter sends from the sender's own mailbox and keeps a copy by defaul
 });
 
 test("saveToSentItems: false keeps no copy", async (t) => {
-  const sends = mockGraph(t);
+  const { sends } = mockGraph(t);
   const adapter = microsoftGraphAdapter({ ...options, saveToSentItems: false })({ payload: {} as never });
 
   await adapter.sendEmail({ to: "editor@example.com", text: "Hi" });
@@ -55,8 +65,80 @@ test("saveToSentItems: false keeps no copy", async (t) => {
   assert.equal(sends[0]?.body.saveToSentItems, false);
 });
 
+test("cc, bcc and attachments reach Graph in its own shape", async (t) => {
+  const { sends } = mockGraph(t);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await adapter.sendEmail({
+    to: "a@example.com",
+    cc: "b@example.com",
+    bcc: "c@example.com",
+    html: '<img src="cid:logo">',
+    attachments: [{ filename: "logo.png", content: Buffer.from("png"), cid: "logo", contentType: "image/png" }],
+  });
+
+  const message = sends[0]?.body.message;
+  assert.deepEqual(message.ccRecipients, [{ emailAddress: { address: "b@example.com" } }]);
+  assert.deepEqual(message.bccRecipients, [{ emailAddress: { address: "c@example.com" } }]);
+  assert.deepEqual(message.attachments, [
+    {
+      "@odata.type": "#microsoft.graph.fileAttachment",
+      name: "logo.png",
+      contentBytes: "cG5n",
+      contentType: "image/png",
+      isInline: true,
+      contentId: "logo",
+    },
+  ]);
+});
+
+test("one token serves every message until shortly before it expires", async (t) => {
+  const { tokens } = mockGraph(t);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+
+  assert.equal(tokens.length, 1);
+});
+
+test("a token about to expire is fetched again", async (t) => {
+  const { tokens } = mockGraph(t, [{ status: 202 }], 60);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+
+  assert.equal(tokens.length, 2);
+});
+
+test("429 and 503 are tried again after the wait Microsoft asks for", async (t) => {
+  const { sends } = mockGraph(t, [{ status: 429, retryAfter: "0" }, { status: 503, retryAfter: "0" }, { status: 202 }]);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await adapter.sendEmail({ to: "a@example.com", text: "Hi" });
+
+  assert.equal(sends.length, 3);
+});
+
+test("throttling gives up after three attempts", async (t) => {
+  const { sends } = mockGraph(t, [{ status: 429, retryAfter: "0" }]);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }), /status 429/);
+  assert.equal(sends.length, 3);
+});
+
+test("a timeout is not tried again, because the message may have gone", async (t) => {
+  const { sends } = mockGraph(t, ["timeout", { status: 202 }]);
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }), { name: "TimeoutError" });
+  assert.equal(sends.length, 1);
+});
+
 test("a refusal from Microsoft throws with its status and message", async (t) => {
-  mockGraph(t, 403);
+  mockGraph(t, [{ status: 403 }]);
   const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
 
   await assert.rejects(adapter.sendEmail({ to: "editor@example.com", text: "Hi" }), (error: Error & { status?: number }) => {
