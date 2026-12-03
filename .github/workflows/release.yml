@@ -1,0 +1,46 @@
+name: Release
+
+# Publishes to npm when a GitHub release is published. npm trusts this workflow
+# through trusted publishing (OIDC), so the repository holds no npm token.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Node 24 ships an npm that supports trusted publishing
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Require the tag to match the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$TAG" = "v$(node -p "require('./package.json').version")"
+
+      - name: Test
+        run: npm test
+
+      # prepack builds dist; a version with a pre-release part goes out under the "next" tag
+      - name: Publish
+        run: |
+          if node -p "require('./package.json').version" | grep -q -- -; then
+            npm publish --access public --tag next
+          else
+            npm publish --access public
+          fi

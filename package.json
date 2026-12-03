@@ -1,0 +1,53 @@
+{
+  "name": "payload-email-microsoft-graph",
+  "version": "0.1.0",
+  "description": "Payload email adapter that sends mail through the Microsoft Graph sendMail API",
+  "keywords": [
+    "payload",
+    "payloadcms",
+    "payload-plugin",
+    "email",
+    "email-adapter",
+    "microsoft-graph",
+    "microsoft-365",
+    "outlook",
+    "exchange-online"
+  ],
+  "homepage": "https://github.com/FluxaroSoftware/payload-email-microsoft-graph#readme",
+  "bugs": "https://github.com/FluxaroSoftware/payload-email-microsoft-graph/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FluxaroSoftware/payload-email-microsoft-graph.git"
+  },
+  "license": "MIT",
+  "author": "Fluxaro",
+  "sideEffects": false,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "payload": "^3.0.0 || ^4.0.0-beta.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "graphql": "^16.8.1",
+    "payload": "3.94.2",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
