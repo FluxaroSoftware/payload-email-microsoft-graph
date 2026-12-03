@@ -15,11 +15,11 @@ A public, MIT-licensed npm package: a Payload email adapter that sends through t
 - Public repository: no client names, real addresses, tenant IDs or links to private repositories in code, tests, issues or commits. Tests use `example.com`.
 - No runtime dependencies; `payload` is a peer dependency covering Payload 3 and the Payload 4 beta. Anything exported from `src/index.ts` is a semver promise.
 - Checks: `npm run typecheck`, `npm test`, `npm run build`. CI runs them on Payload 3.0.0, the newest Payload 3 and the Payload 4 beta.
-- `main` is PR-only; the ruleset requires the `checks` job.
+- `main` is PR-only and takes squash merges only, with the PR title as the commit message and no body; the ruleset requires the `checks` job. A merge commit would carry the PR title a second time, and release-please would list every change twice.
 
 ## Releasing
 
-Versions and release notes come from the commit messages, so PR titles and commits follow conventional commits: `fix:` makes a patch, `feat:` a minor version, and while the version is below 1.0 a breaking change (`feat!:`) makes a minor version too. Never bump `version` by hand.
+Versions and release notes come from the commit messages, so every PR title follows conventional commits (it becomes the one commit on `main`): `fix:` makes a patch, `feat:` a minor version, and while the version is below 1.0 a breaking change (`feat!:`) makes a minor version too. Never bump `version` by hand.
 
 On every push to `main`, [release-please](https://github.com/googleapis/release-please) in `release.yml` keeps one release PR open with the next version and its `CHANGELOG.md` entry. Merging that PR tags `v<version>`, creates the GitHub release and publishes to npm in the same run, through trusted publishing (npm trusts `release.yml`; there is no npm token). A `Release-As: 0.2.0-beta.1` footer in a commit forces a version; one with a pre-release part goes out under the npm tag `next`.
 
