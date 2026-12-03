@@ -51,7 +51,15 @@ The app gets no permission in Microsoft Entra. Exchange Online grants it the rig
 
    This test skips Exchange's cache; sending itself works 30 minutes to 2 hours after the assignment.
 
-To let the app send from more than one mailbox, widen the scope's filter.
+### The name recipients see
+
+Recipients see the display name of the sending mailbox, whatever name the message carries. Give each sender its own mailbox, with the display name you want shown, such as `Example Shop` for `noreply@shop.example.com`. When one app sends for several sites or brands, give each its own mailbox and widen the scope's filter to cover them:
+
+```powershell
+Set-ManagementScope -Identity "payload-mail" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'noreply@shop.example.com' -or PrimarySmtpAddress -eq 'noreply@blog.example.com'"
+```
+
+Each Payload app then sets its own mailbox as `defaultFromAddress`.
 
 ## Usage
 
@@ -78,13 +86,13 @@ export default buildConfig({
 | `clientId` | `string` | required | The app registration's application (client) ID. |
 | `clientSecret` | `string` | required | A client secret of that app registration. |
 | `defaultFromAddress` | `string` | required | The mailbox Payload sends from when a message names no sender. Payload's own mail, such as the password reset link, always uses it. |
-| `defaultFromName` | `string` | required | The sender name Payload puts in its own messages. Recipients see the mailbox's display name instead; see *Sender* below. |
+| `defaultFromName` | `string` | required | The sender name Payload puts in its own messages. Recipients see the mailbox's display name instead; see [The name recipients see](#the-name-recipients-see). |
 | `saveToSentItems` | `boolean` | `true` | Whether the sending mailbox keeps a copy in Sent Items. |
 | `timeoutMs` | `number` | `10000` | How long each request to Microsoft may take before it fails. |
 
 ## How a message is sent
 
-- **Sender.** A message goes out from the mailbox in its `from` address, or from `defaultFromAddress` when it has none. The app must be allowed to send as that mailbox; if it is not, Microsoft refuses the message and the adapter throws its error. Recipients see the display name of that mailbox in Exchange, not the name in `from` or `defaultFromName`: in our tests Exchange replaced the name the adapter sent. To change what recipients see, change the mailbox's display name.
+- **Sender.** A message goes out from the mailbox in its `from` address, or from `defaultFromAddress` when it has none. The app must be allowed to send as that mailbox; if it is not, Microsoft refuses the message and the adapter throws its error. Recipients see the display name of that mailbox in Exchange, not the name in `from` or `defaultFromName`: in our tests Exchange replaced the name the adapter sent ([The name recipients see](#the-name-recipients-see)).
 - **Recipients.** `to`, `cc`, `bcc` and `replyTo` take what Nodemailer takes: an address, `Name <address>`, a comma-separated list of those, an `{ name, address }` object, or an array of any of these.
 - **Body.** The HTML body is sent when there is one, otherwise the text body. A message with neither is refused.
 - **Attachments.** An attachment needs a `filename` and either `content` (a string or a Buffer; a string with `encoding: 'base64'` is taken as already encoded) or a `path` to a local file. An attachment with a `cid` is sent inline, for use in the HTML as `<img src="cid:...">`. Any other kind of attachment, such as a stream or a URL, is refused.
