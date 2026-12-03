@@ -12,7 +12,7 @@ export type MicrosoftGraphAdapterOptions = {
   clientSecret: string;
   /** The mailbox Payload sends from when a message names no sender. */
   defaultFromAddress: string;
-  /** The sender name shown with `defaultFromAddress`. */
+  /** The sender name Payload puts in its own messages. Recipients see the mailbox's display name in Exchange instead. */
   defaultFromName: string;
   /**
    * Whether the sending mailbox keeps a copy in Sent Items.
