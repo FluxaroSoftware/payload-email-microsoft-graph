@@ -83,15 +83,32 @@ function retryAfterMs(header: string | null): number {
 }
 
 /**
+ * Status 500 keeps the message out of Payload's HTTP response: Payload shows an
+ * APIError's message to the client for any other status, and Microsoft's answer
+ * names the app, the tenant and the mailbox. Payload still logs the message.
+ */
+async function failure(request: string, response: Response): Promise<APIError> {
+  return new APIError(`${request} failed with status ${response.status}: ${await response.text()}`, 500);
+}
+
+/**
  * Sends messages with the client credentials flow, each from the mailbox of
  * its `from` address. The access token is kept and reused until shortly before it expires.
  */
 export function createGraphClient(credentials: GraphCredentials, options: GraphSendOptions) {
   let token: { value: string; expiresAt: number } | null = null;
+  let tokenRequest: Promise<string> | null = null;
 
-  async function accessToken(): Promise<string> {
-    if (token !== null && Date.now() < token.expiresAt - TOKEN_MARGIN_MS) return token.value;
+  /** Messages sent while a token is being fetched wait for that same request. */
+  function accessToken(): Promise<string> {
+    if (token !== null && Date.now() < token.expiresAt - TOKEN_MARGIN_MS) return Promise.resolve(token.value);
+    tokenRequest ??= requestToken().finally(() => {
+      tokenRequest = null;
+    });
+    return tokenRequest;
+  }
 
+  async function requestToken(): Promise<string> {
     const response = await fetch(
       `https://login.microsoftonline.com/${encodeURIComponent(credentials.tenantId)}/oauth2/v2.0/token`,
       {
@@ -106,19 +123,23 @@ export function createGraphClient(credentials: GraphCredentials, options: GraphS
         signal: AbortSignal.timeout(options.timeoutMs),
       },
     );
-    if (!response.ok) {
-      throw new APIError(
-        `Microsoft token request failed with status ${response.status}: ${await response.text()}`,
-        response.status,
-      );
-    }
+    if (!response.ok) throw await failure("Microsoft token request", response);
     const { access_token, expires_in } = (await response.json()) as { access_token: string; expires_in: number };
     token = { value: access_token, expiresAt: Date.now() + expires_in * 1000 };
     return access_token;
   }
 
-  /** Microsoft answers 202 with no body when it accepts a message. */
+  /**
+   * Microsoft answers 202 with no body when it accepts a message. A wait longer
+   * than `timeoutMs` is not waited for: the message fails instead of holding
+   * the request that sends it.
+   */
   async function send(message: GraphMessage): Promise<void> {
+    const missing = (["tenantId", "clientId", "clientSecret"] as const).filter((key) => !credentials[key]);
+    if (missing.length > 0) {
+      throw new APIError(`The Microsoft Graph email adapter has no ${missing.join(", ")}`, 500);
+    }
+
     const body = JSON.stringify(graphBody(message, options.saveToSentItems));
     const url = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(message.from.address)}/sendMail`;
 
@@ -130,16 +151,16 @@ export function createGraphClient(credentials: GraphCredentials, options: GraphS
         signal: AbortSignal.timeout(options.timeoutMs),
       });
       if (response.status === 202) return;
+      /* A rotated secret or a changed scope: the next message fetches a new token. */
+      if (response.status === 401) token = null;
 
       const throttled = response.status === 429 || response.status === 503;
-      if (!throttled || attempt === MAX_ATTEMPTS) {
-        throw new APIError(
-          `Microsoft Graph sendMail failed with status ${response.status}: ${await response.text()}`,
-          response.status,
-        );
+      const waitMs = retryAfterMs(response.headers.get("Retry-After"));
+      if (!throttled || attempt === MAX_ATTEMPTS || waitMs > options.timeoutMs) {
+        throw await failure("Microsoft Graph sendMail", response);
       }
       await response.body?.cancel();
-      await wait(retryAfterMs(response.headers.get("Retry-After")));
+      await wait(waitMs);
     }
   }
 

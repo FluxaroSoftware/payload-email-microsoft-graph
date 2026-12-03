@@ -23,4 +23,6 @@ Versions and release notes come from the commit messages, so PR titles and commi
 
 On every push to `main`, [release-please](https://github.com/googleapis/release-please) in `release.yml` keeps one release PR open with the next version and its `CHANGELOG.md` entry. Merging that PR tags `v<version>`, creates the GitHub release and publishes to npm in the same run, through trusted publishing (npm trusts `release.yml`; there is no npm token). A `Release-As: 0.2.0-beta.1` footer in a commit forces a version; one with a pre-release part goes out under the npm tag `next`.
 
-`release.yml` needs the organisation secret `RELEASE_TOKEN`, whose fine-grained token must include this repository with contents and pull requests write: a release PR opened with `GITHUB_TOKEN` starts no CI, so the required `checks` would never report. Config: `release-please-config.json` and `.release-please-manifest.json`.
+`release.yml` needs the repository secret `RELEASE_TOKEN`: a fine-grained token for this repository only, with contents and pull requests write. A release PR opened with `GITHUB_TOKEN` starts no CI, so the required `checks` would never report. Config: `release-please-config.json` and `.release-please-manifest.json`.
+
+The publish job is the only one that may ask GitHub for the OIDC token npm trusts, so it runs no third-party code: a separate job installs with `--ignore-scripts`, tests and builds, and the publish job only downloads that `dist` and runs `npm publish --ignore-scripts`. Keep it that way, and keep `--ignore-scripts` on every `npm ci`.
