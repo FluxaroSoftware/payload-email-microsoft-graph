@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 
 import { microsoftGraphAdapter } from "./index.ts";
@@ -221,4 +223,48 @@ test("messages sent at the same time share one token request", async (t) => {
     adapter.sendEmail({ to: "b@example.com", text: "Hi" }),
   ]);
   assert.equal(tokens.length, 1);
+});
+
+async function listen(t: import("node:test").TestContext, handler: RequestListener): Promise<string> {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** Sends through a local stand-in for Microsoft that redirects one of its hosts to another origin. */
+async function requestsAtOtherOrigin(t: import("node:test").TestContext, redirected: "login" | "graph") {
+  let requests = 0;
+  let redirects = 0;
+  const other = await listen(t, (_request, response) => {
+    requests++;
+    response.end("{}");
+  });
+  const microsoft = await listen(t, (request, response) => {
+    request.resume();
+    if (request.url === `/${redirected}`) {
+      redirects++;
+      response.writeHead(307, { Location: other }).end();
+    } else response.end(JSON.stringify({ access_token: "token", expires_in: 3599 }));
+  });
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: string, init?: RequestInit) =>
+    realFetch(`${microsoft}/${new URL(input).hostname.split(".")[0]}`, init),
+  );
+  const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
+
+  await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }));
+  assert.equal(redirects, 1);
+  return requests;
+}
+
+test("the client secret does not follow a redirect to another origin", async (t) => {
+  assert.equal(await requestsAtOtherOrigin(t, "login"), 0);
+});
+
+test("the message does not follow a redirect to another origin", async (t) => {
+  assert.equal(await requestsAtOtherOrigin(t, "graph"), 0);
 });
