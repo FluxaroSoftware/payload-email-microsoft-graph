@@ -238,14 +238,17 @@ async function listen(t: import("node:test").TestContext, handler: RequestListen
 /** Sends through a local stand-in for Microsoft that redirects one of its hosts to another origin. */
 async function requestsAtOtherOrigin(t: import("node:test").TestContext, redirected: "login" | "graph") {
   let requests = 0;
+  let redirects = 0;
   const other = await listen(t, (_request, response) => {
     requests++;
     response.end("{}");
   });
   const microsoft = await listen(t, (request, response) => {
     request.resume();
-    if (request.url === `/${redirected}`) response.writeHead(307, { Location: other }).end();
-    else response.end(JSON.stringify({ access_token: "token", expires_in: 3599 }));
+    if (request.url === `/${redirected}`) {
+      redirects++;
+      response.writeHead(307, { Location: other }).end();
+    } else response.end(JSON.stringify({ access_token: "token", expires_in: 3599 }));
   });
   const realFetch = globalThis.fetch;
   t.mock.method(globalThis, "fetch", (input: string, init?: RequestInit) =>
@@ -254,6 +257,7 @@ async function requestsAtOtherOrigin(t: import("node:test").TestContext, redirec
   const adapter = microsoftGraphAdapter(options)({ payload: {} as never });
 
   await assert.rejects(adapter.sendEmail({ to: "a@example.com", text: "Hi" }));
+  assert.equal(redirects, 1);
   return requests;
 }
 
