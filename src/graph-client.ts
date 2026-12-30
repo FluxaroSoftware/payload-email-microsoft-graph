@@ -120,6 +120,8 @@ export function createGraphClient(credentials: GraphCredentials, options: GraphS
           client_secret: credentials.clientSecret,
           scope: "https://graph.microsoft.com/.default",
         }),
+        /* A followed 307 or 308 sends the body, here the client secret, to any host it names. */
+        redirect: "error",
         signal: AbortSignal.timeout(options.timeoutMs),
       },
     );
@@ -148,6 +150,7 @@ export function createGraphClient(credentials: GraphCredentials, options: GraphS
         method: "POST",
         headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
         body,
+        redirect: "error",
         signal: AbortSignal.timeout(options.timeoutMs),
       });
       if (response.status === 202) return;
